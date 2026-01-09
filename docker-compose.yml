@@ -1,0 +1,116 @@
+version: '3.8'
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    pull_policy: if_not_present
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+    volumes:
+      - elastic_data:/usr/share/elasticsearch/data
+
+  postgres:
+    image: postgres:15
+    pull_policy: if_not_present
+    environment:
+      - POSTGRES_DB=file_service
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db-init:/docker-entrypoint-initdb.d
+
+  auth-service:
+    build: ./authService
+    ports:
+      - "8081:8081"
+    environment:
+      - SERVER_PORT=8081
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/file_service?sslmode=disable
+      - USER_SERVICE_URL=http://user-service:8082
+    depends_on:
+      - postgres
+
+  upload-service:
+    build: ./uploadService
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/file_service?sslmode=disable
+      - STORAGE_PATH=/app/uploads
+      - SEARCH_SERVICE_URL=http://search-service:8083
+      - AUTH_SERVICE_URL=http://auth-service:8081
+      - USER_SERVICE_URL=http://user-service:8082
+      - ENVIRONMENT=production
+    volumes:
+      - upload_data:/app/uploads
+    depends_on:
+      - postgres
+      - search-service
+      - user-service
+
+  search-service:
+    build: ./searchService
+    ports:
+      - "8083:8083"
+    environment:
+      - SERVER_PORT=8083
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - AUTH_SERVICE_URL=http://auth-service:8081
+    depends_on:
+      - elasticsearch
+      - auth-service
+
+  user-service:
+    build: ./userService
+    ports:
+      - "8082:8082"
+    environment:
+      - SERVER_PORT=8082
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/file_service?sslmode=disable
+      - AUTH_SERVICE_URL=http://auth-service:8081
+      - UPLOAD_SERVICE_URL=http://upload-service:8080
+    depends_on:
+      - postgres
+      - auth-service
+
+  admin-service:
+    build: ./adminService
+    ports:
+      - "8084:8084"
+    environment:
+      - SERVER_PORT=8084
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/file_service?sslmode=disable
+      - AUTH_SERVICE_URL=http://auth-service:8081
+      - UPLOAD_SERVICE_URL=http://upload-service:8080
+    depends_on:
+      - postgres
+      - auth-service
+      - upload-service
+
+  public-file-service:
+    build: ./publicFileService
+    ports:
+      - "8085:8085"
+    environment:
+      - SERVER_PORT=8085
+      - UPLOAD_SERVICE_URL=http://upload-service:8080
+      - USER_SERVICE_URL=http://user-service:8082
+    depends_on:
+      - upload-service
+      - user-service
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  elastic_data:
+  postgres_data:
+  upload_data:
